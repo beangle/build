@@ -157,12 +157,16 @@ object NativeImagePlugin extends sbt.AutoPlugin {
       if (!archive.exists()) {
         log.warn(s"skip native distribution upload: cannot find ${archive.getAbsolutePath}, run nativeDist first.")
       } else {
+        val files = distFiles(archive)
+        log.info(s"native upload base=${nativePublishUrl.value}")
+        log.info(s"native upload path=$path")
+        log.info(s"native upload files=${files.map(f => s"${f.getName}(${f.length()}B)").mkString(", ")}")
         uploadToRepo(
           log,
           SnapshotPlugin.autoImport.snapshotCredentials.value,
           nativePublishUrl.value,
           path,
-          distFiles(archive),
+          files,
           "native distribution")
       }
     },
@@ -363,14 +367,16 @@ object NativeImagePlugin extends sbt.AutoPlugin {
     } else {
       SnapshotPlugin.bearerAuthorization(credentials) match {
         case Some(auth) =>
+          log.info(s"native upload credentials=${credentials.getAbsolutePath}")
           files.foreach { file =>
             val url = nativeUrl(base, path, file.getName)
-            log.info(s"Uploading to $url")
+            log.info(s"Uploading to $url (${file.length()} bytes)")
             val rs = SnapshotPlugin.upload(URI.create(url).toURL, file, auth, "PUT")
-            if (rs._1 == 201 || rs._1 == 200 || rs._1 == 204) {
-              log.info(s"Upload ${file.getName} success")
+            if (rs._1 >= 200 && rs._1 < 300) {
+              log.info(s"Upload ${file.getName} success: status=${rs._1}")
             } else {
-              log.error(s"Upload ${file.getName} failed for status is ${rs._1} and reason is ${rs._2}")
+              log.error(s"Upload ${file.getName} failed: status=${rs._1}, reason=${rs._2}")
+              log.error(s"failed url: $url")
             }
           }
         case None =>

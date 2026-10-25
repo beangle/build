@@ -204,9 +204,7 @@ object SnapshotPlugin extends sbt.AutoPlugin {
       (code, if (code >= 400) new String(bos.toByteArray) else bos.toByteArray)
     } catch {
       case e: Exception =>
-        println("Cannot open url " + url + " " + e.getMessage)
-        e.printStackTrace()
-        (404, e.getMessage)
+        (-1, s"${e.getClass.getName}: ${e.getMessage} (url=$url)")
     } finally
       if (null != conn) conn.disconnect()
   }
