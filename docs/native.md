@@ -34,7 +34,7 @@
 | `nativeImageOptions` | `Nil` | 传给 native-image 的附加参数，如 `-Os`、`--no-fallback` |
 | `nativeImageOutput` | `<NativeImage / target>/<name>` | 可执行文件输出路径 |
 | `nativeDistClassifier` | 由 `os.name`/`os.arch` 推出 | 平台标签，如 `linux-amd64` / `darwin-arm64` |
-| `nativeRepoHome` | `~/.m2` | 本地 maven 主目录；正式版装进 `<home>/repository`，快照版（版本号含 `SNAPSHOT`）装进 `<home>/snapshots` |
+| `nativeRepoHome` | `~/.m2` | 本地 maven 主目录；正式版和快照版都装进 `<home>/repository`，与 jstart 的 `--local` 一致 |
 | `nativeRepoPath` | `<group 转路径>/<name>/<version>` | 本工程在 `/native` 里的相对路径，上传地址即 `<nativePublishUrl>/<nativeRepoPath>/<文件名>` |
 | `nativeDistDeltaBase` | `None` | 增量基准版本，缺省取本地仓库中小于当前版本的最大正式版本（忽略 `-SNAPSHOT`） |
 | `nativeDistDeltaHeap` | `"4g"` | 跑 bsdiff 的子 JVM 堆大小；与 sbt 自身的 `-Xmx` 无关 |
@@ -52,8 +52,8 @@
 sbt "portal/nativeDist"
 # <项目>/target/native-image/             ← 可执行文件 + lib*.so
 # <项目>/target/<name>-<version>-linux-amd64.tar.gz(.sha1/.sha256)
-# ~/.m2/snapshots/<group>/<name>/<version>/<name>-<version>-linux-amd64.tar.gz(.sha1)
-# ~/.m2/snapshots/<group>/<name>/<version>/<name>-<old>_<version>-<ts>-1-linux-amd64.tar.gz.diff(.sha1)
+# ~/.m2/repository/<group>/<name>/<version>/<name>-<version>-linux-amd64.tar.gz(.sha1)
+# ~/.m2/repository/<group>/<name>/<version>/<name>-<old>_<version>-<ts>-1-linux-amd64.tar.gz.diff(.sha1)
 ```
 
 本地仓库里没有更低的正式版本、或该版本没有本平台发行包时，补丁这一步会打印
@@ -104,15 +104,14 @@ sbt "portal/nativeDeltaUpload"            # 取仓库里最新的补丁上传，
 ## 仓库布局
 
 `nativeRepoHome`（默认 `~/.m2`）存放原生发行包、增量补丁及其校验和，按 maven 布局
-`<group 转路径>/<name>/<version>/` 组织。落盘根目录与 war/jar 一致：正式版本进
-`<home>/repository`，开发版（版本号含 `SNAPSHOT`，与 `SnapshotPlugin` 的快照仓库同址）
-进 `<home>/snapshots`：
+`<group 转路径>/<name>/<version>/` 组织。native 不区分本地根：正式版和快照版都进
+`<home>/repository`，与 jstart 的 `--local` 一致：
 
 ```
 ~/.m2/repository/org/beangle/beangle-ems-portal/4.20.13/
   beangle-ems-portal-4.20.13-linux-amd64.tar.gz
   beangle-ems-portal-4.20.13-linux-amd64.tar.gz.sha1
-~/.m2/snapshots/org/beangle/beangle-ems-portal/4.20.14-SNAPSHOT/
+~/.m2/repository/org/beangle/beangle-ems-portal/4.20.14-SNAPSHOT/
   beangle-ems-portal-4.20.14-SNAPSHOT-linux-amd64.tar.gz        # 当前构建的发行包
   beangle-ems-portal-4.20.14-SNAPSHOT-linux-amd64.tar.gz.sha1
   beangle-ems-portal-4.20.13_4.20.14-SNAPSHOT-20260913.101500-1-linux-amd64.tar.gz.diff
@@ -130,7 +129,7 @@ sbt "portal/nativeDeltaUpload"            # 取仓库里最新的补丁上传，
 
 `nativeDist` 里的补丁生成复用 `WarPlugin.warDiff` 同一套约定（`org.beangle.build.util.Bsdiff` +
 `Dependency.m2Path`）：从本地 native 仓库取出上一版本的发行包，与当前发行包做 bsdiff，补丁落在
-发行包所在版本目录（正式版 `<home>/repository`、快照版 `<home>/snapshots`）下，文件名为
+发行包所在版本目录（统一 `<home>/repository`）下，文件名为
 `<name>-<旧版本>_<新版本>[-<构建号>]-<classifier>.tar.gz.diff`：正式包只有一份，不需要构建号；
 快照包的同一个版本会反复构建，因此插入与 `SnapshotPlugin` 相同的 UTC 构建号
 （`yyyyMMdd.HHmmss-1`），如
@@ -163,7 +162,7 @@ sbt "portal/nativeDeltaUpload"            # 取仓库里最新的补丁上传，
 上传与下载都由 [micdn](https://github.com/beangle/micdn) 的 `/native` 提供（war/jar 的
 快照走同一个 micdn 实例的 `/maven`，见 [snapshot.md](snapshot.md)）。native 构件是 tar.gz
 而非 war/jar，没有 MANIFEST.MF 可解析坐标，坐标完全由路径决定，因此**本地仓库布局
-（`nativeRepoHome` 的 `repository`/`snapshots` 两个根）只是构建机的暂存**，上传路径仍统一为
+（`nativeRepoHome` 的 `repository` 单根）只是构建机的暂存**，上传路径仍统一为
 `<group 转路径>/<name>/<version>/<文件名>`；服务端是**单根**（`${micdn.home}/native`），
 正式版与开发版共用，靠版本目录名里的 `-SNAPSHOT` 区分。micdn 侧要**显式声明 `<native/>`**
 （`<native base="…"/>` 可换仓库根）才挂载 `/native`——与 `<maven>` / `<npm>` 一样，元素就是端点开关：

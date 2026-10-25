@@ -126,7 +126,7 @@ class NativeImagePluginSpec extends AnyFunSpec with Matchers {
   describe("installDist") {
     it("installs artifact with its checksums into the native repository layout") {
       val work = Files.createTempDirectory("native-image").toFile
-      val repo = NativeImagePlugin.snapshotRoot(new File(work, ".m2"))
+      val repo = NativeImagePlugin.releaseRoot(new File(work, ".m2"))
       val artifact = write(new File(work, "beangle-ems-portal-4.20.14-SNAPSHOT-linux-amd64.tar.zst"), "payload")
 
       val installed = NativeImagePlugin.installDist(
@@ -142,12 +142,12 @@ class NativeImagePluginSpec extends AnyFunSpec with Matchers {
   }
 
   describe("repository roots") {
-    it("installs releases under <home>/repository and snapshots under <home>/snapshots") {
+    it("keeps releases and snapshots under the same native repository root") {
       val home = new File("/tmp/home/.m2")
       NativeImagePlugin.releaseRoot(home) shouldBe new File(home, "repository")
       NativeImagePlugin.snapshotRoot(home) shouldBe new File(home, "snapshots")
       NativeImagePlugin.repositoryRoot(home, "4.20.14") shouldBe NativeImagePlugin.releaseRoot(home)
-      NativeImagePlugin.repositoryRoot(home, "4.20.14-SNAPSHOT") shouldBe NativeImagePlugin.snapshotRoot(home)
+      NativeImagePlugin.repositoryRoot(home, "4.20.14-SNAPSHOT") shouldBe NativeImagePlugin.releaseRoot(home)
     }
   }
 

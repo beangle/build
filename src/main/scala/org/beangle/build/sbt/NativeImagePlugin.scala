@@ -51,7 +51,7 @@ object NativeImagePlugin extends sbt.AutoPlugin {
     val nativeDistClassifier: SettingKey[String] = settingKey[String](
       "Platform classifier used in the nativeDist file name.")
     val nativeRepoHome: SettingKey[File] = settingKey[File](
-      "Local maven home used as the native repository (default ~/.m2): releases install into <home>/repository, snapshots into <home>/snapshots.")
+      "Local maven home used as the native repository (default ~/.m2): both releases and snapshots install into <home>/repository.")
     val nativeRepoPath: SettingKey[String] = settingKey[String](
       "Repository relative path of this project, used as the {path} of nativeDeltaRepoUrl.")
     val nativeDistDeltaBase: SettingKey[Option[String]] = settingKey[Option[String]](
@@ -276,12 +276,11 @@ object NativeImagePlugin extends sbt.AutoPlugin {
   /** 正式版本的仓库根：`<home>/repository`。 */
   private[sbt] def releaseRoot(home: File): File = home / "repository"
 
-  /** 开发版(快照)的仓库根：`<home>/snapshots`。 */
+  /** 兼容旧调用；native 已不再使用独立的 snapshots 根。 */
   private[sbt] def snapshotRoot(home: File): File = home / "snapshots"
 
-  /** 版本对应的仓库根：正式版进 `<home>/repository`，`-SNAPSHOT` 进 `<home>/snapshots`。 */
-  private[sbt] def repositoryRoot(home: File, version: String): File =
-    if version.contains("SNAPSHOT") then snapshotRoot(home) else releaseRoot(home)
+  /** native 发行包只有一个本地根：`<home>/repository`，正式版和 SNAPSHOT 共用。 */
+  private[sbt] def repositoryRoot(home: File, version: String): File = releaseRoot(home)
 
   /** 仓库内的相对路径：`<group 转路径>/<artifactId>/<version>`。 */
   private[sbt] def repositoryPath(groupId: String, artifactId: String, version: String): String =
