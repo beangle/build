@@ -20,12 +20,12 @@ package org.beangle.build.sbt
 import sbt.*
 
 object Bas {
-  val JulToSlf4j = "org.slf4j" % "jul-to-slf4j" % "2.0.18" % "test"
+  val JulToSlf4j = "org.slf4j" % "jul-to-slf4j" % "2.0.20" % "test"
 
   val Engine = "org.beangle.bas" % "beangle-bas-engine" % "0.14.0" % "test"
 
-  val TomcatCore = ("org.apache.tomcat.embed" % "tomcat-embed-core" % "11.0.26" % "test").exclude("org.apache.tomcat", "tomcat-annotations-api")
-  val TomcatWebSocket = ("org.apache.tomcat.embed" % "tomcat-embed-websocket" % "11.0.26" % "test").exclude("org.apache.tomcat", "tomcat-annotations-api")
+  val TomcatCore = ("org.apache.tomcat.embed" % "tomcat-embed-core" % "11.0.27" % "test").exclude("org.apache.tomcat", "tomcat-annotations-api")
+  val TomcatWebSocket = ("org.apache.tomcat.embed" % "tomcat-embed-websocket" % "11.0.27" % "test").exclude("org.apache.tomcat", "tomcat-annotations-api")
 
   val Undertow = "io.undertow.ee" % "undertow-servlet" % "2.0.3.Final" % "test"
 }
