@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.12
+
+| Area | Change |
+|------|--------|
+| build | Upgrade sbt 2.0.9 → 2.1.2 (bundled Scala 3.9.0 LTS) |
+| build | Upgrade sbt-version-policy 3.3.0 → 3.4.0、sbt-pgp 2.3.1 → 2.4.0 |
+| build | Migrate `.exclude` declarations to the sbt 2.1 syntax |
+| build | Upgrade byte-buddy 1.18.16 → 1.18.17 |
+| test | Upgrade tomcat-embed (core/websocket) 11.0.27 → 11.0.29 |
+
 ## 0.1.0-SNAPSHOT (2026-07-25)
 
 | Area | Change |
