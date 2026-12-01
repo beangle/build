@@ -5,7 +5,7 @@
 ## 用途
 
 定位已安装的 `native-image`，把项目链接成原生可执行文件、打包成可分发的 `tar.gz`，
-并按需生成增量补丁、把整包/补丁发布到 native 仓库。
+并把整包发布到 native 仓库。
 
 ## 任务
 
@@ -14,7 +14,8 @@
 | 键 | 说明 |
 |----|------|
 | `nativeImage` | 只做链接，产出原生可执行文件（默认 `<NativeImage / target>/<name>`） |
-| `nativeDist` | 链接 → 打成 `<name>-<version>-<classifier>.tar.gz` 并生成 `.sha1`/`.sha256` → 装进本地 native 仓库 → 生成与上一版本的 bsdiff 补丁，返回 `NativeDist(archive, delta)` |
+| `nativeDist` | 链接 → 打成 `<name>-<version>-<classifier>.tar.gz` 并生成 `.sha1`/`.sha256` → 装进本地 native 仓库，返回 `NativeDist(archive)` |
+| `nativeDistDelta` | 以本地仓库中上一版本的整包为基准生成 bsdiff 补丁；不重新链接/打包，需先运行 `nativeDist` |
 
 分发（与服务端仓库交互）：
 
@@ -46,20 +47,24 @@
 
 都在终端项目（应用工程）里执行，`portal` 是项目名。
 
-1）链接、打包、装进本地仓库并生成补丁（一句话完成；要发布上一版本时，先切到对应分支跑一次）：
+1）链接、打包并装进本地仓库（一句话完成）：
 
 ```bash
 sbt "portal/nativeDist"
 # <项目>/target/native-image/             ← 可执行文件 + lib*.so
 # <项目>/target/<name>-<version>-linux-amd64.tar.gz(.sha1/.sha256)
 # ~/.m2/repository/<group>/<name>/<version>/<name>-<version>-linux-amd64.tar.gz(.sha1)
-# ~/.m2/repository/<group>/<name>/<version>/<name>-<old>_<version>-<ts>-1-linux-amd64.tar.gz.diff(.sha1)
 ```
 
-本地仓库里没有更低的正式版本、或该版本没有本平台发行包时，补丁这一步会打印
-`skip native delta: no local distribution older than ...` 并跳过，构建仍然成功。
+2）按需生成增量补丁（以本地仓库里上一版本的整包为基准；没有更低的正式版本时只打印
+`skip native delta: ...` 并跳过）：
 
-2）发布本版本整包（读本地仓库里刚 `nativeDist` 出来的那份，`nativePublishUrl` 建议写在
+```bash
+sbt "portal/nativeDistDelta"
+# ~/.m2/repository/<group>/<name>/<version>/<name>-<old>_<version>[-<ts>-1]-linux-amd64.tar.gz.diff(.sha1)
+```
+
+3）发布本版本整包（读本地仓库里刚 `nativeDist` 出来的那份，`nativePublishUrl` 建议写在
 `build.sbt` 里）：
 
 ```scala
@@ -72,21 +77,18 @@ sbt "portal/nativeDistUpload"           # 不重新构建，秒级完成
 # 上传地址 = <nativePublishUrl>/<group 转路径>/<name>/<version>/<文件名>（全路径 URL，无 query string）
 ```
 
-3）生成并上传增量补丁（diff 在子 JVM 里跑，堆看 `nativeDistDeltaHeap`，默认 `4g`）：
+4）发布增量补丁（读本地仓库里 `nativeDistDelta` 生成的最新补丁）：
 
 ```bash
-sbt "portal/nativeDeltaUpload"            # 取仓库里最新的补丁上传，秒级完成
+sbt "portal/nativeDeltaUpload"
 # 上传 <...>.diff 及其 .diff.sha1（先构件、后校验文件）
 ```
 
-补丁取版本目录里 `<name>-<基准版本>_<版本>[-<UTC 构建号>]-<classifier>.tar.gz.diff` 中构建号
-最大的那个（正式包没有构建号，就一个）。若本版本还没生成过补丁，会打印告警并跳过。
+5）客户端升级：下载新整包 → 校验其 sha1 与仓库中的 `.sha1` 是否一致 → 解压部署；
+如有增量补丁，也可用上一版整包 + 补丁重建新整包后校验 `.sha1`。
 
-4）客户端升级：保留上一版发行包 → 解出旧 tar → `Bsdiff.patch` 得到新 tar → 校验其 sha1 与
-仓库中的整包 `.sha1` 是否一致 → 解压部署。也可以下载不带构建时间的补丁别名（见服务端一节）。
-
-> 同一份源码两次构建出的归档 sha1 可能不同（native-image 链接不保证逐字节可复现），因此整包和
-> 补丁最好配套上传，客户端以整包的 `.sha1` 为准校验重建结果。
+> 同一份源码两次构建出的归档 sha1 可能不同（native-image 链接不保证逐字节可复现），
+> 客户端以仓库中整包的 `.sha1` 为准。
 
 ## 行为
 
@@ -97,13 +99,28 @@ sbt "portal/nativeDeltaUpload"            # 取仓库里最新的补丁上传，
   JNI 动态加载的（AWT/freetype 等），不是链接进可执行文件的，必须随包；`native-image.args`
   等中间产物不入包；
 - 归档固定使用 gzip：目标机上系统 `tar` 即可 `tar xzf` 解开（CentOS 8 的 tar 1.30 不支持
-  `--zstd`，zstd 命令行也不是默认安装），Java 侧用内置 `GZIPInputStream`，不引入额外依赖；
+  `--zstd`，zstd 命令行也不是默认安装）；
 - `nativeDist` 把发行包装进 `<仓库根>/<group 转路径>/<name>/<version>/`，包含归档与
   maven 风格的 `.sha1`。native 构件没有 pom，因此不产生 pom。
 
+## 增量补丁
+
+`nativeDistDelta` 读取本地仓库中当前版本的整包，与基准版本的整包做 bsdiff：
+
+- 基准版本：`nativeDistDeltaBase`，缺省扫描 `<home>/repository/<group 转路径>/<name>/`
+  下的正式版本目录，取「目录内确实存有本平台 `<name>-<版本>-<classifier>.tar.gz`、
+  且版本小于当前版本」的最大者；`-SNAPSHOT` 目录不参与。版本按 `.`/`-` 切段逐段比较，
+  数字按数字比（`4.20.13` 大于 `4.20.9`）。找不到基准时只打印告警并跳过；
+- 比对的是**解压后的 tar**：压缩流之间做 bsdiff 得到的补丁几乎等于整包；
+- bsdiff 在子 JVM 中执行，堆由 `nativeDistDeltaHeap` 指定（默认 `4g`），不占用 sbt 自己的堆；
+- 补丁落在整包所在版本目录，命名为
+  `<name>-<基准版本>_<版本>[-<UTC 构建号>]-<classifier>.tar.gz.diff`：正式包不带构建号，
+  快照包带上 `yyyyMMdd.HHmmss-1`，避免同一 SNAPSHOT 版本多次构建互相覆盖；
+- 补丁为空（diff 被中断或失败）时删除空文件并让任务失败，`nativeDeltaUpload` 也会跳过 0 字节文件。
+
 ## 仓库布局
 
-`nativeRepoHome`（默认 `~/.m2`）存放原生发行包、增量补丁及其校验和，按 maven 布局
+`nativeRepoHome`（默认 `~/.m2`）存放原生发行包及其校验和，按 maven 布局
 `<group 转路径>/<name>/<version>/` 组织。native 不区分本地根：正式版和快照版都进
 `<home>/repository`，与 jstart 的 `--local` 一致：
 
@@ -118,44 +135,10 @@ sbt "portal/nativeDeltaUpload"            # 取仓库里最新的补丁上传，
   beangle-ems-portal-4.20.13_4.20.14-SNAPSHOT-20260913.101500-1-linux-amd64.tar.gz.diff.sha1
 ```
 
-用哪个根由「构件所在的版本目录是否以 `-SNAPSHOT` 结尾」决定，下载侧同样如此，因此上传路径
-与下载路径都仍是 `<group 转路径>/<name>/<version>/<文件名>`，与服务端 `/native` 的
-`{path}` 模板一致，调用方无需区分两个根。
+上传与下载路径都是 `<group 转路径>/<name>/<version>/<文件名>`，与服务端 `/native` 的
+`{path}` 模板一致。
 
-正式包与快照包同名规则一致（`<name>-<version>-<classifier>.tar.gz`），快照补丁在文件名里
-带上构建时间（见下），便于同一 SNAPSHOT 版本多次构建并存。
-
-## 增量补丁
-
-`nativeDist` 里的补丁生成复用 `WarPlugin.warDiff` 同一套约定（`org.beangle.build.util.Bsdiff` +
-`Dependency.m2Path`）：从本地 native 仓库取出上一版本的发行包，与当前发行包做 bsdiff，补丁落在
-发行包所在版本目录（统一 `<home>/repository`）下，文件名为
-`<name>-<旧版本>_<新版本>[-<构建号>]-<classifier>.tar.gz.diff`：正式包只有一份，不需要构建号；
-快照包的同一个版本会反复构建，因此插入与 `SnapshotPlugin` 相同的 UTC 构建号
-（`yyyyMMdd.HHmmss-1`），如
-`beangle-ems-portal-4.20.13_4.20.14-SNAPSHOT-20260913.101500-1-linux-amd64.tar.gz.diff`。
-补丁同时复制一份到发行目录并生成 `.sha1`。
-
-- 基准版本：`nativeDistDeltaBase`，缺省扫描 `<home>/repository/<group 转路径>/<name>/`
-  下的版本目录（只可能是正式版本），取其中「目录名是版本号、目录内确实存有本平台
-  `<name>-<版本>-<classifier>.tar.gz`、且版本小于当前版本」的最大者。只认正式版本，
-  `-SNAPSHOT` 目录一律忽略（快照包多半是本机
-  反复构建的试验产物，未必发布过，拿它当基准对客户端没有意义），因此快照之间也不互相作基准。
-  版本比较按 `.`/`-` 切段后逐段比，能转数字的按数字比，不按目录名字典序（否则 `4.20.9` 会排
-  在 `4.20.13` 前面）；比当前版本高的目录、以及当前版本自己的目录都自然排除。不查 git tag：
-  补丁基准只要求本地有同字节的那份包，与它是不是发布 tag 无关，
-  这样在浅克隆、无 tag 或源码不在 git 仓库里时也能生成补丁；找不到基准就跳过，不算构建失败；
-- 比对的是**解压后的 tar**。压缩流之间做 bsdiff 出来的补丁几乎等于整包
-  （实测 41.5M / 41.8M，等于没有任何节省），所以两端都先 gunzip 再比对；
-- bsdiff 会把两个文件整体读进内存并建后缀数组，150MB 级 tar 要几 GB 堆，所以默认把它丢到
-  **子 JVM** 里跑，堆由 `nativeDistDeltaHeap` 指定（默认 `4g`）：不需要给 sbt 加堆，也不会
-  把 sbt 自己撑爆。子 JVM 起不来（找不到 java、classpath 拼不出）时才回退到 sbt 进程内执行，
-  这时才需要 `sbt -J-Xmx4G`，并会打印告警；
-- 失败的 diff 只会留下空文件，`nativeDist` 遇到空补丁会删掉它并让任务失败，`nativeDeltaUpload`
-  挑补丁时也会跳过 0 字节的文件，避免把坏补丁传上仓库；
-- 实测（两个包都是 `-Os`）：4.20.13 → 4.20.14-SNAPSHOT 解压后各 143MB，子 JVM diff 117 秒
-  得 14.7MB 补丁，打补丁 2.8 秒，重建结果与整包 sha1 逐字节一致；旧的非 `-Os` 基线对同一
-  快照则要 45.5MB。
+正式包与快照包同名规则一致（`<name>-<version>-<classifier>.tar.gz`）。
 
 ## 服务端仓库
 
@@ -172,10 +155,7 @@ sbt "portal/nativeDeltaUpload"            # 取仓库里最新的补丁上传，
   [snapshot.md](snapshot.md) 同一份，对应 micdn 的 `<auth publish-key="…"/>`）。
   先传构件、再传 `.sha1`；micdn 只做原子落盘，**不**校验构件与校验文件的先后或配对
   （bashub 时代的 `.pending` 暂存已不再需要）；
-- 下载：`GET|HEAD /native/{仓库内相对路径}`；目录可列出，根为 `/native/`；
-- 文件名里不含时间戳的 `-SNAPSHOT` 请求解析到同目录时间戳最新的同名构件（`HEAD` 用 `latest`
-  响应头返回具体文件名并给出 `Last-Modified`，`GET` 重定向到该文件），客户端因此可以用别名
-  探测/下载（如 `<name>-<旧版本>_<版本>-SNAPSHOT-<classifier>.tar.gz.diff`）。
+- 下载：`GET|HEAD /native/{仓库内相对路径}`；目录可列出，根为 `/native/`。
 
 ## 示例
 
@@ -190,7 +170,8 @@ lazy val portal = (project in file("portal"))
 ```
 
 ```bash
-sbt "portal/nativeDist"                                     # 链接 + 打包 + 装仓库 + 生成补丁
+sbt "portal/nativeDist"                                     # 链接 + 打包 + 装仓库
+sbt "portal/nativeDistDelta"                                # 按需生成增量补丁（读本地仓库）
 sbt "portal/nativeDistUpload"                               # 发布整包（读本地仓库）
 sbt "portal/nativeDeltaUpload"                              # 发布增量补丁（读本地仓库）
 ```

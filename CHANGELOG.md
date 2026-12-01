@@ -9,6 +9,7 @@
 | build | Migrate `.exclude` declarations to the sbt 2.1 syntax |
 | build | Upgrade byte-buddy 1.18.16 → 1.18.17 |
 | test | Upgrade tomcat-embed (core/websocket) 11.0.27 → 11.0.29 |
+| native | `nativeDist` no longer computes the bsdiff delta; delta generation moves to the standalone `nativeDistDelta` task |
 
 ## 0.1.0-SNAPSHOT (2026-07-25)
 

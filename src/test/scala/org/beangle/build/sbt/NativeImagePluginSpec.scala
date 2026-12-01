@@ -327,4 +327,5 @@ class NativeImagePluginSpec extends AnyFunSpec with Matchers {
         "_4.20.14-SNAPSHOT", "-linux-amd64.tar.gz.diff") shouldBe "-20260913.101500-1"
     }
   }
+
 }

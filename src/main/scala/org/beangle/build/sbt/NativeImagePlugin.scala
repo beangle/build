@@ -15,8 +15,8 @@ import java.util.zip.GZIPInputStream
 import scala.sys.process.Process
 import scala.util.Properties
 
-/** [[NativeImagePlugin.nativeDist]] 的产物：发行包归档，以及能找到上一版本时生成的增量补丁。 */
-final case class NativeDist(archive: File, delta: Option[File])
+/** [[NativeImagePlugin.nativeDist]] 的产物：发行包归档。 */
+final case class NativeDist(archive: File)
 
 /** Minimal GraalVM native-image launcher for sbt 2.
   *
@@ -47,15 +47,17 @@ object NativeImagePlugin extends sbt.AutoPlugin {
     @transient val nativeImageOutput: TaskKey[xsbti.VirtualFileRef] = taskKey[xsbti.VirtualFileRef](
       "The binary produced by native-image.")
     val nativeDist: TaskKey[NativeDist] = taskKey[NativeDist](
-      "Package the native image, install it into the local native repository and generate the delta from the previous version.")
+      "Package the native image and install it into the local native repository.")
+    val nativeDistDelta: TaskKey[Option[File]] = taskKey[Option[File]](
+      "Generate the bsdiff delta from the previous local native distribution to the current one.")
     val nativeDistClassifier: SettingKey[String] = settingKey[String](
       "Platform classifier used in the nativeDist file name.")
     val nativeRepoHome: SettingKey[File] = settingKey[File](
       "Local maven home used as the native repository (default ~/.m2): both releases and snapshots install into <home>/repository.")
     val nativeRepoPath: SettingKey[String] = settingKey[String](
-      "Repository relative path of this project, used as the {path} of nativeDeltaRepoUrl.")
+      "Repository relative path of this project, used as the {path} of nativePublishUrl.")
     val nativeDistDeltaBase: SettingKey[Option[String]] = settingKey[Option[String]](
-      "Base version of the delta, defaults to the greatest git tag lower than the current version.")
+      "Base version of the delta, defaults to the greatest released local version lower than the current one.")
     val nativeDistDeltaHeap: SettingKey[String] = settingKey[String](
       "Heap of the forked bsdiff JVM, e.g. 4g. Unlike the sbt JVM it can be sized for the diff alone.")
     val nativePublishUrl: SettingKey[String] = settingKey[String](
@@ -93,8 +95,6 @@ object NativeImagePlugin extends sbt.AutoPlugin {
       val log = streams.value.log
       val home = nativeRepoHome.value
       val root = repositoryRoot(home, version.value)
-      // 增量基准只可能是正式版本(快照版不作为基准)，因此去 repository 根目录里找。
-      val released = releaseRoot(home)
       val classifier = nativeDistClassifier.value
       // 触发链接并拿到可执行文件的真实路径（CAS 下是符号链接）
       val binary = conv.toPath(nativeImage.value).toFile
@@ -107,21 +107,38 @@ object NativeImagePlugin extends sbt.AutoPlugin {
       log.info(s"native distribution sha1: ${digestHex(archive, "SHA-1")}")
       val installed = installDist(root, organization.value, name.value, version.value, archive)
       log.info(s"installed native distribution: ${installed.head.absolutePath}")
+      NativeDist(archive)
+    },
+    nativeDistDelta := Def.uncached {
+      val log = streams.value.log
+      val home = nativeRepoHome.value
+      val root = repositoryRoot(home, version.value)
+      val released = releaseRoot(home)
+      val classifier = nativeDistClassifier.value
+      val archive = repositoryDir(root, organization.value, name.value, version.value) /
+        distFileName(name.value, version.value, classifier)
+      if !archive.exists() then
+        throw new MessageOnlyException(
+          s"native distribution not found: ${archive.absolutePath}; run nativeDist first")
 
-      // 增量补丁：本地仓库里没有更低的版本（或没有该版本的发行包）就跳过，构建照常成功。
       val base = nativeDistDeltaBase.value
         .orElse(previousLocalVersion(released, organization.value, name.value, version.value, classifier))
-      val oldArtifact = base.map { b =>
-        repositoryDir(repositoryRoot(home, b), organization.value, name.value, b) / distFileName(name.value, b, classifier)
-      }
-      val delta = oldArtifact match {
-        case Some(old) if old.exists() =>
+      base match {
+        case None =>
+          log.warn(s"skip native delta: no local distribution older than ${version.value} under ${released.getAbsolutePath}")
+          None
+        case Some(baseVersion) =>
+          val old = repositoryDir(repositoryRoot(home, baseVersion), organization.value, name.value, baseVersion) /
+            distFileName(name.value, baseVersion, classifier)
+          if !old.exists() then
+            throw new MessageOnlyException(
+              s"native base distribution not found: ${old.absolutePath}; set nativeDistDeltaBase or run nativeDist for $baseVersion")
           // 快照包会反复构建，补丁名里带上构建时间；正式包只有一份，沿用 maven 风格的 diff 名。
-          val buildNumber = if (version.value.contains("SNAPSHOT")) Some(SnapshotPlugin.timestampBuildNumber()) else None
+          val buildNumber = if version.value.contains("SNAPSHOT") then Some(SnapshotPlugin.timestampBuildNumber()) else None
           val patch = repositoryDir(root, organization.value, name.value, version.value) /
-            deltaName(name.value, base.get, version.value, buildNumber, classifier)
+            deltaName(name.value, baseVersion, version.value, buildNumber, classifier)
           IO.createDirectory(patch.getParentFile)
-          log.info(s"generating delta ${base.get} -> ${version.value}${buildNumber.map("-" + _).getOrElse("")}: ${patch.getName}")
+          log.info(s"generating delta $baseVersion -> ${version.value}${buildNumber.map("-" + _).getOrElse("")}: ${patch.getName}")
           // 压缩流之间做 diff 出的补丁几乎等于整包，所以先解压成 tar 再比对；
           // bsdiff 要几 GB 堆，默认丢给子 JVM，免得要求调用者重启 sbt 加堆。
           IO.withTemporaryDirectory { tmp =>
@@ -142,11 +159,7 @@ object NativeImagePlugin extends sbt.AutoPlugin {
           IO.copyFile(patchSha1, new File(out.getAbsolutePath + ".sha1"))
           log.info(s"generated ${out.absolutePath}(${out.length / 1000.0}KB)")
           Some(out)
-        case _ =>
-          log.info(s"skip native delta: no local distribution older than ${version.value} under ${released.getAbsolutePath}")
-          None
       }
-      NativeDist(archive, delta)
     },
     nativePublishUrl := "unknown-url",
     nativeDistUpload := Def.uncached {
@@ -176,7 +189,7 @@ object NativeImagePlugin extends sbt.AutoPlugin {
       val dir = new File(repositoryRoot(nativeRepoHome.value, version.value), path)
       findLatestDelta(dir, name.value, version.value, nativeDistClassifier.value) match {
         case None =>
-          log.warn(s"skip native delta upload: cannot find any delta in ${dir.getAbsolutePath}, run nativeDist first.")
+          log.warn(s"skip native delta upload: cannot find any delta in ${dir.getAbsolutePath}, run nativeDistDelta first.")
         case Some(delta) =>
           // 先传构件、再传它的 .sha1：micdn 只做原子落盘，不像 bashub 用 `.pending` 等构件与校验文件配对
           val files = Seq(delta, new File(delta.getAbsolutePath + ".sha1")).filter(_.exists)
